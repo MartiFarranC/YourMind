@@ -7,6 +7,7 @@ Juga-hi a: https://martifarranc.github.io/YourMind/
 ## Modes
 - **Normal:** tothom rep la mateixa pregunta.
 - **Impostor:** un jugador rep una pregunta "germana" (amb una resposta d'ordre semblant) i ni ell ho sap fins que es llegeix la pregunta real en veu alta. Al final de la ronda es vota qui era.
+- **Sí o No 🥃:** surt una pregunta de sí o no a l'atzar i teniu 10 segons (configurable) per respondre al mòbil. Es formen dos grups i **el grup amb menys gent fa un xupito**. Empat: beu tothom. Tothom igual: no beu ningú. Qui no respon a temps també beu. L'app porta el compte de xupitos de cadascú.
 
 ## Regles
 - **Vides ❤️:** si algú baixa la pissarra quan un altre en tenia una de més baixa, es perd una vida i les més baixes queden descartades.
@@ -25,6 +26,7 @@ Juga-hi a: https://martifarranc.github.io/YourMind/
 - `app.js`: pantalles i connexions.
 - `game.js`: regles del joc (s'executa al mòbil de l'amfitrió).
 - `questions.js`: totes les preguntes, cadascuna amb la seva versió d'impostor.
+- `yesno.js`: les preguntes del mode Sí o No.
 
 ## Provar-ho en local
 ```

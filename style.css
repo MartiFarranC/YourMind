@@ -74,3 +74,20 @@ button:disabled { opacity: .45; }
 details summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 @keyframes shake { 0%,100% { transform: translateX(0);} 25% { transform: translateX(-6px);} 75% { transform: translateX(6px);} }
 .shake { animation: shake .35s 2; }
+
+/* Mode Sí o No */
+.yn-timer { position: relative; height: 44px; background: var(--card); border-radius: 14px; overflow: hidden; margin: 12px 0; }
+.yn-bar { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--bad), var(--accent)); transition: width .1s linear; }
+.yn-timer span { position: relative; display: flex; height: 100%; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: 800; }
+.yn-btns { display: flex; gap: 12px; }
+.yn-btn { font-size: 1.8rem; padding: 34px 10px; border: 4px solid transparent; }
+.yn-btn.yes { background: #1f8a5e; }
+.yn-btn.no { background: #b23a3a; }
+.yn-btn.picked { border-color: #fff; box-shadow: 0 0 0 4px #ffffff44; }
+.yn-btn:not(.picked) { opacity: .85; }
+.yn-btn:disabled { opacity: .35; }
+.yn-groups { display: flex; gap: 10px; }
+.yn-groups .card { flex: 1; margin: 6px 0; }
+.yn-groups .card.lose { border: 2px solid var(--bad); }
+[hidden] { display: none !important; }
+.seg button { white-space: nowrap; padding: 11px 6px; }
