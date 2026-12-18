@@ -2,30 +2,34 @@
 (function () {
   const QUESTIONS = window.QUESTIONS;
 
-  const DEFAULT_SETTINGS = { mode: "normal", lives: 3, comodins: 1, rounds: 8, picant: true, autoCheck: true };
+  const DEFAULT_SETTINGS = { mode: "normal", lives: 3, comodins: 1, rounds: 8, picant: true, autoCheck: true, pissarres: false };
 
   const clampInt = (v, min, max, def) => {
     const n = parseInt(v, 10);
     return Number.isNaN(n) ? def : Math.max(min, Math.min(max, n));
   };
 
+  // pissarres: el grup juga amb pissarres de veritat i només el mòbil de qui crea la partida
+  // controla el joc (mode normal, sense comprovació automàtica i sense que entri ningú més).
   function sanitizeSettings(s = {}) {
+    const pissarres = s.pissarres === true;
     return {
-      mode: s.mode === "impostor" ? "impostor" : "normal",
+      pissarres,
+      mode: !pissarres && s.mode === "impostor" ? "impostor" : "normal",
       lives: clampInt(s.lives, 1, 10, DEFAULT_SETTINGS.lives),
       comodins: clampInt(s.comodins, 0, 5, DEFAULT_SETTINGS.comodins),
       rounds: clampInt(s.rounds, 1, 30, DEFAULT_SETTINGS.rounds),
       picant: s.picant !== false,
-      autoCheck: s.autoCheck !== false,
+      autoCheck: !pissarres && s.autoCheck !== false,
     };
   }
 
-  function createRoom(code, hostToken, hostName) {
+  function createRoom(code, hostToken, hostName, opts = {}) {
     const room = {
       code,
       hostToken,
       players: [],
-      settings: { ...DEFAULT_SETTINGS },
+      settings: sanitizeSettings({ ...DEFAULT_SETTINGS, pissarres: opts.pissarres === true }),
       phase: "lobby",
       round: 0,
       lives: 0,
@@ -172,8 +176,10 @@
   function handle(room, token, type, data = {}) {
     const isHost = token === room.hostToken;
     const c = room.current;
+    const board = room.settings.pissarres;
     switch (type) {
       case "join": {
+        if (board && token !== room.hostToken) return "Aquesta partida es juga amb pissarres des d'un sol mòbil";
         const name = String(data.name || "").trim().slice(0, 20);
         if (!name) return "Posa un nom";
         if (room.players.some((p) => p.token !== token && p.name.toLowerCase() === name.toLowerCase()))
@@ -189,11 +195,11 @@
       }
       case "settings":
         if (!isHost || room.phase !== "lobby") return null;
-        room.settings = sanitizeSettings(data);
+        room.settings = sanitizeSettings({ ...data, pissarres: board });
         return null;
       case "start":
         if (!isHost || !["lobby", "gameOver"].includes(room.phase)) return null;
-        if (room.players.length < 2) return "Calen almenys 2 jugadors";
+        if (!board && room.players.length < 2) return "Calen almenys 2 jugadors";
         if (room.settings.mode === "impostor" && room.players.length < 3) return "El mode impostor necessita almenys 3 jugadors";
         room.round = 0;
         room.lives = room.settings.lives;
@@ -232,7 +238,7 @@
         if (room.phase === "writing") c.ready = c.ready.filter((t) => t !== token);
         return null;
       case "play":
-        if (room.phase === "playing") playCard(room, token);
+        if (room.phase === "playing" && !board) playCard(room, token);
         return null;
       case "manualError":
         if (!isHost || room.phase !== "playing" || room.settings.autoCheck) return null;
@@ -240,8 +246,26 @@
         c.errors += 1;
         if (room.lives <= 0) lose(room);
         return null;
+      // Mode pissarres: qui ha creat la partida ho decideix tot des del seu mòbil
+      case "boardError":
+        if (!isHost || !board || room.phase !== "playing") return null;
+        room.lives -= 1;
+        c.errors += 1;
+        c.comodiHint = null;
+        if (room.lives <= 0) lose(room);
+        return null;
+      case "boardComodi":
+        if (!isHost || !board || room.phase !== "playing" || room.comodins <= 0) return null;
+        room.comodins -= 1;
+        c.comodisUsed = (c.comodisUsed || 0) + 1;
+        c.comodiHint = "🛟 Comodí gastat: qui tingui el número més baix que ensenyi la pissarra.";
+        return null;
+      case "boardDone":
+        if (!isHost || !board || room.phase !== "playing") return null;
+        endRound(room);
+        return null;
       case "comodi": {
-        if (room.phase !== "playing" || room.comodins <= 0) return null;
+        if (board || room.phase !== "playing" || room.comodins <= 0) return null;
         const rem = remaining(room);
         if (!rem.includes(token)) return null;
         c.comodiVotes = c.comodiVotes || [];
@@ -327,6 +351,7 @@
       lastError: c.lastError,
       comodiVotes: c.comodiVotes ? [...c.comodiVotes] : null,
       comodiHint: c.comodiHint,
+      comodisUsed: c.comodisUsed || 0,
       votes: room.phase === "voting" ? Object.keys(c.votes) : null,
       myVote: c.votes[token] || null,
       voteResult: c.voteResult,

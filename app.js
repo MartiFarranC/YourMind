@@ -27,6 +27,7 @@ const conns = new Map(); // token -> DataConnection (a l'amfitrió)
 let hostConn = null; // al client
 let retryTimer = null;
 let wakeLock = null;
+let askBoards = false; // pantalla "Teniu pissarres?" en crear una partida
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nameOf = (t) => (state?.players.find((p) => p.token === t)?.name) ?? "?";
@@ -124,9 +125,20 @@ function createRoom(name) {
   });
 }
 
+// Partida amb pissarres: tot passa en aquest mòbil, sense connexions ni sala per compartir
+function createBoardGame(name) {
+  role = "host";
+  peer?.destroy(); peer = null;
+  room = Game.createRoom("LOCAL", token, name, { pissarres: true });
+  session.set({ role: "host", code: room.code, name, pissarres: true });
+  keepAwake();
+  hostBroadcast();
+}
+
 function resumeHost(saved) {
   role = "host";
   room = saved;
+  if (room.settings.pissarres) { keepAwake(); return hostBroadcast(); }
   room.players.forEach((p) => (p.connected = p.token === token));
   setStatus("Recuperant la sala…");
   startHostPeer(room.code, () => hostBroadcast());
@@ -272,7 +284,20 @@ function topbar() {
   </div>`;
 }
 
+function askBoardsView() {
+  return `
+  <h1>Your <span>Mind</span></h1>
+  <div class="card">
+    <h2 style="margin-top:0">Teniu pissarres? ✍️</h2>
+    <p class="muted small">Si cadascú té una pissarra (o un paper), podeu jugar només amb aquest mòbil: només tu veuràs la pregunta i decidiràs quan perdeu una vida o gasteu un comodí. La resta no cal que entri a la sala.</p>
+    <button class="ok" data-act="boardsYes">Sí, tenim pissarres</button>
+    <button class="secondary" data-act="boardsNo">No, cadascú amb el seu mòbil</button>
+    <button class="ghost" data-act="boardsBack">Tornar</button>
+  </div>`;
+}
+
 function homeView() {
+  if (askBoards) return askBoardsView();
   const params = new URLSearchParams(location.search);
   const code = params.get("sala") || "";
   const name = localStorage.getItem("ym_name") || "";
@@ -298,6 +323,7 @@ function rulesHtml() {
     <li>Si algú baixa la pissarra quan algú altre en tenia una de més baixa, perdeu una vida ❤️ i les pissarres més baixes queden descartades.</li>
     <li><b>Comodí 🛟:</b> si tots els que queden l'accepten, es revela qui té el número més baix i es juga sol.</li>
     <li>Cada 3 rondes superades guanyeu un comodí, i a la ronda 4, 8... una vida extra.</li>
+    <li><b>Amb pissarres:</b> en crear la partida, si dieu que teniu pissarres, només cal el mòbil de qui la crea. Ell llegeix les preguntes i marca quan perdeu una vida o gasteu un comodí.</li>
     <li><b>Mode impostor:</b> una persona rep una pregunta lleugerament diferent i ni ella ho sap. Quan tothom ha escrit, es llegeix la pregunta real en veu alta i l'impostor ha de dissimular. Al final de la ronda voteu qui era.</li>
   </ol>`;
 }
@@ -306,6 +332,7 @@ function lobbyView() {
   const s = localSettings && state.isHost ? localSettings : state.settings;
   const link = shareUrl();
   const dis = state.isHost ? "" : "disabled";
+  if (s.pissarres) return boardLobbyView(s);
   return `
   <h1 class="center">Your <span>Mind</span></h1>
   <div class="card center">
@@ -338,7 +365,49 @@ function lobbyView() {
   <details class="card"><summary>Com es juga?</summary>${rulesHtml()}</details>`;
 }
 
+function boardLobbyView(s) {
+  return `
+  <h1 class="center">Your <span>Mind</span></h1>
+  <div class="card center">
+    <div class="huge">✍️</div>
+    <b>Partida amb pissarres</b>
+    <p class="muted small">Només juga aquest mòbil. Llegeix cada pregunta en veu alta, que tothom escrigui la resposta a la seva pissarra i, quan baixeu les pissarres, tu marques si perdeu una vida o gasteu un comodí.</p>
+  </div>
+  <div class="card settings">
+    <h2 style="margin-top:0">Opcions</h2>
+    <div class="opt"><span>Vides ❤️</span><input type="number" min="1" max="10" id="s_lives" data-keep="no" value="${s.lives}"/></div>
+    <div class="opt"><span>Comodins 🛟</span><input type="number" min="0" max="5" id="s_comodins" data-keep="no" value="${s.comodins}"/></div>
+    <div class="opt"><span>Rondes per guanyar</span><input type="number" min="1" max="30" id="s_rounds" data-keep="no" value="${s.rounds}"/></div>
+    <div class="opt"><span>Preguntes picants 🌶️</span><input type="checkbox" id="s_picant" ${s.picant ? "checked" : ""}/></div>
+  </div>
+  <button class="big" data-act="start">Començar partida</button>
+  <button class="ghost" data-act="leave">Tancar la partida</button>
+  <details class="card"><summary>Com es juga?</summary>${rulesHtml()}</details>`;
+}
+
+function boardWritingView() {
+  return `
+    <div class="question"><span class="label">Llegiu-la en veu alta</span>${esc(state.round_.myQuestion)}</div>
+    <p>✍️ Que tothom escrigui la resposta a la seva pissarra, <b>d'amagat</b>.</p>
+    <button class="big ok" data-act="ready">Tothom ho té escrit ✅</button>
+    <button class="ghost" data-act="skip">Canviar de pregunta</button>`;
+}
+
+function boardPlayingView() {
+  const r = state.round_;
+  return `
+    <div class="question"><span class="label">Pregunta</span>${esc(r.mainQuestion)}</div>
+    <h2>🤐 Baixeu les pissarres sense parlar</h2>
+    <p class="small muted">De la més baixa a la més alta. Si algú la baixa quan un altre en tenia una de més baixa, perdeu una vida i les més baixes es descarten.</p>
+    ${r.errors ? `<div class="banner bad">💥 ${r.errors} error${r.errors > 1 ? "s" : ""} aquesta ronda</div>` : ""}
+    ${r.comodiHint ? `<div class="banner info">${esc(r.comodiHint)}</div>` : ""}
+    <button class="big ok" data-act="boardDone">Ronda acabada ✅</button>
+    <button class="bad" data-act="boardError">Error: perdem una vida ❤️</button>
+    ${state.comodins > 0 ? `<button class="secondary" data-act="boardComodi">Gastem un comodí 🛟 (${state.comodins})</button>` : ""}`;
+}
+
 function writingView() {
+  if (state.settings.pissarres) return boardWritingView();
   const r = state.round_;
   const ready = r.ready.includes(state.me);
   const waiting = r.waiting.map((t) => esc(nameOf(t)));
@@ -370,6 +439,7 @@ function orderList(r) {
 }
 
 function playingView() {
+  if (state.settings.pissarres) return boardPlayingView();
   const r = state.round_;
   const mine = r.remaining.includes(state.me);
   const votes = r.comodiVotes;
@@ -453,11 +523,12 @@ function readSettings() {
   const base = localSettings || state.settings;
   return {
     mode: base.mode,
+    pissarres: !!base.pissarres,
     lives: document.getElementById("s_lives")?.value,
     comodins: document.getElementById("s_comodins")?.value,
     rounds: document.getElementById("s_rounds")?.value,
     picant: document.getElementById("s_picant")?.checked,
-    autoCheck: document.getElementById("s_auto")?.checked,
+    autoCheck: document.getElementById("s_auto")?.checked ?? base.autoCheck,
   };
 }
 
@@ -487,7 +558,15 @@ function act(a, el) {
     return n;
   };
   switch (a) {
-    case "create": { const n = name(); if (!n) return toast("Posa un nom"); return createRoom(n); }
+    case "create": name(); askBoards = true; return render(state);
+    case "boardsYes": askBoards = false; return createBoardGame(localStorage.getItem("ym_name") || "Amfitrió");
+    case "boardsNo": {
+      const n = localStorage.getItem("ym_name") || "";
+      askBoards = false;
+      if (!n) { render(state); return toast("Posa un nom"); }
+      return createRoom(n);
+    }
+    case "boardsBack": askBoards = false; return render(state);
     case "join": return joinRoom(document.getElementById("code").value, name());
     case "share": {
       const url = shareUrl();
@@ -521,6 +600,9 @@ function act(a, el) {
     case "comodi": return emit("comodi");
     case "cancelComodi": return emit("cancelComodi");
     case "manualError": return emit("manualError");
+    case "boardError": return emit("boardError");
+    case "boardComodi": return emit("boardComodi");
+    case "boardDone": return emit("boardDone");
     case "vote": return emit("vote", { target: el.dataset.t });
     case "next": return emit("nextRound");
     case "toLobby": return emit("toLobby");
