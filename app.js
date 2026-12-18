@@ -37,11 +37,26 @@ const session = {
   clear: () => { localStorage.removeItem("ym_session"); localStorage.removeItem("ym_room"); },
 };
 
+let ynDeadline = 0; // hora local en què s'acaba la pregunta de sí o no
+
 function setState(s) {
   const prev = state;
   state = s;
+  if (s?.yn && s.phase === "yesno") ynDeadline = Date.now() + s.yn.endsIn;
   render(prev);
 }
+
+// L'amfitrió tanca la pregunta quan s'acaba el temps; tothom actualitza el compte enrere.
+setInterval(() => {
+  if (role === "host" && room && Game.tick(room)) hostBroadcast();
+  if (state?.phase !== "yesno") return;
+  const left = Math.max(0, ynDeadline - Date.now());
+  const el = document.getElementById("yn-count");
+  if (el) el.textContent = Math.ceil(left / 1000);
+  const bar = document.getElementById("yn-bar");
+  if (bar) bar.style.width = `${(100 * left) / (state.yn.seconds * 1000)}%`;
+  document.querySelectorAll("[data-act=answer]").forEach((b) => (b.disabled = left <= 0));
+}, 100);
 function setStatus(s) { status = s; render(state); }
 
 /* ---------------- Amfitrió ---------------- */
@@ -245,6 +260,11 @@ function render(prev) {
     navigator.vibrate?.(300);
     document.querySelector(".banner.bad")?.classList.add("shake");
   }
+  // vibració si et toca beure
+  if (prev?.phase === "yesno" && state?.phase === "ynResult" && state.yn?.result?.drinkers.includes(state.me)) {
+    navigator.vibrate?.([200, 100, 200]);
+    document.querySelector(".banner.bad")?.classList.add("shake");
+  }
 }
 function view() {
   const bar = status ? `<div class="banner info">${esc(status)}${!state ? ' <button class="ghost" data-act="cancelConnect">Cancel·lar</button>' : ""}</div>` : "";
@@ -259,7 +279,9 @@ function mainView() {
     case "playing": return topbar() + playingView();
     case "voting": return topbar() + votingView();
     case "roundEnd": return topbar() + roundEndView();
-    case "gameOver": return gameOverView();
+    case "yesno": return ynTopbar() + yesNoView();
+    case "ynResult": return ynTopbar() + ynResultView();
+    case "gameOver": return state.settings.mode === "siono" ? ynGameOverView() : gameOverView();
   }
   return "";
 }
@@ -298,6 +320,7 @@ function rulesHtml() {
     <li>Si algú baixa la pissarra quan algú altre en tenia una de més baixa, perdeu una vida ❤️ i les pissarres més baixes queden descartades.</li>
     <li><b>Comodí 🛟:</b> si tots els que queden l'accepten, es revela qui té el número més baix i es juga sol.</li>
     <li>Cada 3 rondes superades guanyeu un comodí, i a la ronda 4, 8... una vida extra.</li>
+    <li><b>Mode Sí o No 🥃:</b> surt una pregunta de sí o no i teniu uns segons per respondre al mòbil. Quan s'acaba el temps es formen els dos grups i <b>el grup amb menys gent fa un xupito</b>. Si hi ha empat, beu tothom; si tothom respon el mateix, no beu ningú. Qui no respon a temps, també beu.</li>
     <li><b>Mode impostor:</b> una persona rep una pregunta lleugerament diferent i ni ella ho sap. Quan tothom ha escrit, es llegeix la pregunta real en veu alta i l'impostor ha de dissimular. Al final de la ronda voteu qui era.</li>
   </ol>`;
 }
@@ -306,6 +329,7 @@ function lobbyView() {
   const s = localSettings && state.isHost ? localSettings : state.settings;
   const link = shareUrl();
   const dis = state.isHost ? "" : "disabled";
+  const yn = s.mode === "siono";
   return `
   <h1 class="center">Your <span>Mind</span></h1>
   <div class="card center">
@@ -326,12 +350,15 @@ function lobbyView() {
     <div class="seg">
       <button class="${s.mode === "normal" ? "on" : ""}" data-set="mode" data-v="normal" ${dis}>Normal</button>
       <button class="${s.mode === "impostor" ? "on" : ""}" data-set="mode" data-v="impostor" ${dis}>Impostor 🕵️</button>
+      <button class="${s.mode === "siono" ? "on" : ""}" data-set="mode" data-v="siono" ${dis}>Sí o No 🥃</button>
     </div>
-    <div class="opt"><span>Vides ❤️</span><input type="number" min="1" max="10" id="s_lives" data-keep="no" value="${s.lives}" ${dis}/></div>
-    <div class="opt"><span>Comodins 🛟</span><input type="number" min="0" max="5" id="s_comodins" data-keep="no" value="${s.comodins}" ${dis}/></div>
-    <div class="opt"><span>Rondes per guanyar</span><input type="number" min="1" max="30" id="s_rounds" data-keep="no" value="${s.rounds}" ${dis}/></div>
+    ${s.mode === "siono" ? `<p class="small muted">Pregunta de sí o no, uns segons per respondre i el grup amb menys gent fa un xupito.</p>` : ""}
+    <div class="opt" ${yn ? "hidden" : ""}><span>Vides ❤️</span><input type="number" min="1" max="10" id="s_lives" data-keep="no" value="${s.lives}" ${dis}/></div>
+    <div class="opt" ${yn ? "hidden" : ""}><span>Comodins 🛟</span><input type="number" min="0" max="5" id="s_comodins" data-keep="no" value="${s.comodins}" ${dis}/></div>
+    <div class="opt" ${yn ? "hidden" : ""}><span>Rondes per guanyar</span><input type="number" min="1" max="30" id="s_rounds" data-keep="no" value="${s.rounds}" ${dis}/></div>
+    <div class="opt" ${yn ? "" : "hidden"}><span>Segons per respondre ⏱️</span><input type="number" min="3" max="60" id="s_seconds" data-keep="no" value="${s.seconds ?? 10}" ${dis}/></div>
     <div class="opt"><span>Preguntes picants 🌶️</span><input type="checkbox" id="s_picant" ${s.picant ? "checked" : ""} ${dis}/></div>
-    <div class="opt"><span>Comprovació automàtica<br><span class="muted small">Cadascú escriu el número també al mòbil i l'app detecta els errors</span></span><input type="checkbox" id="s_auto" ${s.autoCheck ? "checked" : ""} ${dis}/></div>
+    <div class="opt" ${yn ? "hidden" : ""}><span>Comprovació automàtica<br><span class="muted small">Cadascú escriu el número també al mòbil i l'app detecta els errors</span></span><input type="checkbox" id="s_auto" ${s.autoCheck ? "checked" : ""} ${dis}/></div>
   </div>
   ${state.isHost ? `<button class="big" data-act="start">Començar partida</button>` : `<p class="center muted">Esperant que l'amfitrió comenci la partida…</p>`}
   <button class="ghost" data-act="leave">${state.isHost ? "Tancar la sala" : "Sortir de la sala"}</button>
@@ -449,6 +476,74 @@ function gameOverView() {
     <button class="ghost" data-act="leave">Sortir</button>`;
 }
 
+/* ---------------- Mode Sí o No 🥃 ---------------- */
+
+function ynTopbar() {
+  const me = state.players.find((p) => p.token === state.me);
+  return `<div class="topbar">
+    <span class="stat">Pregunta ${state.round}</span>
+    <span class="stat">🥃 ${me?.shots ?? 0} xupito${me?.shots === 1 ? "" : "s"}</span>
+  </div>`;
+}
+
+function yesNoView() {
+  const y = state.yn;
+  const left = Math.max(0, ynDeadline - Date.now());
+  const btn = (v, label) =>
+    `<button class="yn-btn ${v} ${y.myAnswer === v ? "picked" : ""}" data-act="answer" data-v="${v}" ${left <= 0 ? "disabled" : ""}>${label}</button>`;
+  return `
+    <div class="question"><span class="label">Sí o no?</span>${esc(y.question)}</div>
+    <div class="yn-timer"><div class="yn-bar" id="yn-bar" style="width:${(100 * left) / (y.seconds * 1000)}%"></div><span id="yn-count">${Math.ceil(left / 1000)}</span></div>
+    ${y.participant ? `<div class="yn-btns">${btn("yes", "SÍ 👍")}${btn("no", "NO 👎")}</div>
+      <p class="center small muted">${y.myAnswer ? "Pots canviar la resposta fins que s'acabi el temps." : "Respon abans que s'acabi el temps o beus!"}</p>`
+      : `<p class="muted center">T'has unit a mitja pregunta. Jugaràs a la següent.</p>`}
+    <div class="card small center"><b>${y.answered}/${y.total}</b> han respost</div>
+    ${state.isHost ? `<button class="ghost" data-act="skip">Canviar de pregunta</button>` : ""}`;
+}
+
+function ynResultView() {
+  const y = state.yn;
+  const r = y.result;
+  const drink = r.drinkers.includes(state.me);
+  const names = (ts) => ts.map((t) => `<li><span class="name">${esc(nameOf(t))}${r.drinkers.includes(t) ? " 🥃" : ""}</span></li>`).join("") || `<li class="muted">Ningú</li>`;
+  const msg = {
+    yes: "Els del <b>SÍ</b> sou menys: xupito! 🥃",
+    no: "Els del <b>NO</b> sou menys: xupito! 🥃",
+    tie: "Empat! Xupito per a tothom 🥃",
+    unanimous: r.none.length ? "Tots els que heu respost heu dit el mateix 😇" : "Tothom ha respost el mateix: aquesta ronda no beu ningú 😇",
+  }[r.loser];
+  return `
+    <div class="center"><div class="huge">${drink ? "🥃" : "😎"}</div>
+    <h2>${drink ? "Et toca beure!" : "Et lliures!"}</h2></div>
+    <div class="question"><span class="label">Pregunta</span>${esc(y.question)}</div>
+    <div class="banner ${r.drinkers.length ? "bad" : "ok"}">${msg}${r.none.length ? `<br><span class="small">No han respost a temps (també beuen): ${r.none.map((t) => esc(nameOf(t))).join(", ")}</span>` : ""}</div>
+    <div class="yn-groups">
+      <div class="card ${r.loser === "yes" || r.loser === "tie" ? "lose" : ""}"><h2 style="margin-top:0">👍 SÍ (${r.yes.length})</h2><ul class="players">${names(r.yes)}</ul></div>
+      <div class="card ${r.loser === "no" || r.loser === "tie" ? "lose" : ""}"><h2 style="margin-top:0">👎 NO (${r.no.length})</h2><ul class="players">${names(r.no)}</ul></div>
+    </div>
+    ${shotsTable()}
+    ${state.isHost ? `<button class="big" data-act="next">Següent pregunta ➡️</button><button class="ghost" data-act="endGame">Acabar la partida</button>` : `<p class="center muted">Esperant l'amfitrió…</p>`}`;
+}
+
+function shotsTable() {
+  const list = [...state.players].sort((a, b) => b.shots - a.shots);
+  return `<div class="card"><h2 style="margin-top:0">🥃 Xupitos</h2><ul class="players">${list
+    .map((p) => `<li><span>${esc(p.name)}${p.token === state.me ? '<span class="pill">tu</span>' : ""}</span><b>${p.shots}</b></li>`)
+    .join("")}</ul></div>`;
+}
+
+function ynGameOverView() {
+  const max = Math.max(0, ...state.players.map((p) => p.shots));
+  const top = state.players.filter((p) => p.shots === max && max > 0);
+  return `
+    <div class="center"><div class="huge">🥃</div>
+    <h1>Fi de la partida</h1>
+    <p class="muted">${state.round} pregunt${state.round === 1 ? "a" : "es"}.${top.length ? ` Qui més ha begut: <b>${top.map((p) => esc(p.name)).join(", ")}</b> (${max}).` : ""}</p></div>
+    ${shotsTable()}
+    ${state.isHost ? `<button class="big" data-act="start">Tornar a jugar</button><button class="secondary" data-act="toLobby">Canviar opcions</button>` : `<p class="center muted">Esperant l'amfitrió…</p>`}
+    <button class="ghost" data-act="leave">Sortir</button>`;
+}
+
 function readSettings() {
   const base = localSettings || state.settings;
   return {
@@ -458,6 +553,7 @@ function readSettings() {
     rounds: document.getElementById("s_rounds")?.value,
     picant: document.getElementById("s_picant")?.checked,
     autoCheck: document.getElementById("s_auto")?.checked,
+    seconds: document.getElementById("s_seconds")?.value,
   };
 }
 
@@ -523,6 +619,8 @@ function act(a, el) {
     case "manualError": return emit("manualError");
     case "vote": return emit("vote", { target: el.dataset.t });
     case "next": return emit("nextRound");
+    case "answer": return emit("answer", { v: el.dataset.v });
+    case "endGame": return emit("endGame");
     case "toLobby": return emit("toLobby");
   }
 }
