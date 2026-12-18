@@ -6,6 +6,7 @@ Juga-hi a: https://martifarranc.github.io/YourMind/
 
 ## Modes
 - **Normal:** tothom rep la mateixa pregunta.
+- **Amb pissarres:** en crear la partida l'app pregunta si teniu pissarres. Si dieu que sí, es juga només amb el mòbil de qui l'ha creat (mode normal): ell veu les preguntes i decideix quan es perd una vida o es gasta un comodí, i la resta no cal que entri a la sala.
 - **Impostor:** un jugador rep una pregunta "germana" (amb una resposta d'ordre semblant) i ni ell ho sap fins que es llegeix la pregunta real en veu alta. Al final de la ronda es vota qui era.
 
 ## Regles
